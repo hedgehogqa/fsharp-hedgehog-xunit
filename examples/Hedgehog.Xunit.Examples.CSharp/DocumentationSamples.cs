@@ -1,6 +1,5 @@
 ﻿namespace Hedgehog.Xunit.Examples.CSharp;
 
-using global::Xunit.Abstractions;
 using Hedgehog;
 using Hedgehog.Linq;
 using Hedgehog.Xunit;

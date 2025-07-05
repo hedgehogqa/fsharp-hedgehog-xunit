@@ -2,11 +2,6 @@ module internal InternalLogic
 
 open Hedgehog
 
-module Option =
-  let requireSome msg =
-    function
-    | Some x -> x
-    | None   -> failwith msg
 let (++) (x: 'a option) (y: 'a option) =
   match x with
   | Some _ -> x
@@ -16,92 +11,10 @@ open System.Reflection
 open System
 open Hedgehog.Xunit
 
-// https://github.com/dotnet/fsharp/blob/b9942004e8ba19bf73862b69b2d71151a98975ba/src/FSharp.Core/seqcore.fs#L172-L174
-let inline checkNonNull argName arg =
-  if isNull arg then
-    nullArg argName
-
-// https://github.com/dotnet/fsharp/blob/b9942004e8ba19bf73862b69b2d71151a98975ba/src/FSharp.Core/seq.fs#L1710-L1719
-let seqTryExactlyOne (source: seq<_>) =
-  checkNonNull "source" source
-  use e = source.GetEnumerator()
-
-  if e.MoveNext() then
-    let v = e.Current
-    if e.MoveNext() then None else Some v
-  else
-    None
-
 type private Marker = class end // helps with using System.Reflection
 let private genxAutoBoxWith<'T> x = x |> GenX.autoWith<'T> |> Gen.map box
 let private genxAutoBoxWithMethodInfo =
   typeof<Marker>.DeclaringType.GetTypeInfo().GetDeclaredMethod "genxAutoBoxWith"
-
-let config (configType: Type) (configArgs: Option<obj array>) =
-  let configArgs = configArgs |> Option.defaultValue [||]
-  configType.GetMethods()
-  |> Seq.filter (fun p ->
-    p.IsStatic &&
-    p.ReturnType = typeof<AutoGenConfig>
-  ) |> seqTryExactlyOne
-  |> Option.requireSome (sprintf "%s must have exactly one public static property that returns an AutoGenConfig.
-
-An example type definition:
-
-type %s =
-  static member __ =
-    GenX.defaults |> AutoGenConfig.addGenerator (Gen.constant 13)
-" configType.FullName configType.Name)
-  |> fun methodInfo ->
-    let methodInfo =
-      if methodInfo.IsGenericMethod then
-        methodInfo.GetParameters()
-        |> Array.map (fun p -> p.ParameterType.IsGenericParameter)
-        |> Array.zip configArgs
-        |> Array.filter snd
-        |> Array.map (fun (arg, _) -> arg.GetType())
-        |> fun argTypes -> methodInfo.MakeGenericMethod argTypes
-      else methodInfo
-    methodInfo.Invoke(null, configArgs)
-  :?> AutoGenConfig
-
-let parseAttributes (testMethod:MethodInfo) (testClass:Type) =
-  let classAutoGenConfig, classAutoGenConfigArgs, classTests, classShrinks, classSize =
-    testClass.GetCustomAttributes(typeof<PropertiesAttribute>)
-    |> seqTryExactlyOne
-    |> Option.map (fun x -> x :?> PropertiesAttribute)
-    |> function
-    | Some x -> x.GetAutoGenConfig, x.GetAutoGenConfigArgs, x.GetTests, x.GetShrinks, x.GetSize
-    | None   -> None              , None                  , None      , None        , None
-  let config, tests, shrinks, size =
-    typeof<PropertyAttribute>
-    |> testMethod.GetCustomAttributes
-    |> Seq.exactlyOne
-    :?> PropertyAttribute
-    |> fun methodAttribute ->
-      let config =
-        match classAutoGenConfig, methodAttribute.GetAutoGenConfig with
-        | Some c, Some m ->
-          let methodConfig = config m methodAttribute.GetAutoGenConfigArgs
-          let classConfig  = config c classAutoGenConfigArgs
-          AutoGenConfig.merge classConfig methodConfig
-        | Some c, None    -> config c classAutoGenConfigArgs
-        | None  , Some m  -> config m methodAttribute.GetAutoGenConfigArgs
-        | None  , None    -> GenX.defaults
-      config,
-      methodAttribute.GetTests             ++ classTests                                        ,
-      methodAttribute.GetShrinks           ++ classShrinks                                      ,
-      methodAttribute.GetSize              ++ classSize
-  let recheck =
-    typeof<RecheckAttribute>
-    |> testMethod.GetCustomAttributes
-    |> seqTryExactlyOne
-    |> Option.map (fun x ->
-      x
-      :?> RecheckAttribute
-      |> fun x -> x.GetRecheckData
-    )
-  config, tests, shrinks, recheck, size
 
 let resultIsOk r =
   match r with
@@ -156,7 +69,7 @@ let withShrinks = function
   | Some x -> PropertyConfig.withShrinks x
   | None -> PropertyConfig.withoutShrinks
 
-let report (testMethod:MethodInfo) testClass testClassInstance =
+let report (context: PropertyContext) (testMethod: MethodInfo) testClassInstance =
   let getAttributeGenerator (parameterInfo: ParameterInfo) =
     parameterInfo.GetCustomAttributes()
     |> Seq.tryPick(fun attr ->
@@ -170,21 +83,21 @@ let report (testMethod:MethodInfo) testClass testClassInstance =
       else
         None
     )
-  let config, tests, shrinks, recheck, size = parseAttributes testMethod testClass
+
   let gens =
     testMethod.GetParameters()
     |> Array.map (fun p ->
       match (getAttributeGenerator p,  p.ParameterType.ContainsGenericParameters) with
-        | (Some gen, _) -> gen
-        | (_ , true)    -> Gen.constant Unchecked.defaultof<_>
-        | (_ , false)   -> genxAutoBoxWithMethodInfo
-                             .MakeGenericMethod(p.ParameterType)
-                             .Invoke(null, [|config|])
-                             :?> Gen<obj>)
+        | Some gen, _ -> gen
+        | _ , true    -> Gen.constant Unchecked.defaultof<_>
+        | _ , false   -> genxAutoBoxWithMethodInfo
+                           .MakeGenericMethod(p.ParameterType)
+                           .Invoke(null, [| context.AutoGenConfig |])
+                           :?> Gen<obj>)
     |> List.ofArray
     |> ListGen.sequence
   let gens =
-    match  size, recheck with
+    match context.Size, context.Recheck with
     | _        , Some _ // could pull the size out of the recheckData... but it seems like it isn't necessary? Unable to write failing test.
     | None     ,      _ -> gens
     | Some size,      _ -> gens |> Gen.resize size
@@ -212,10 +125,10 @@ let report (testMethod:MethodInfo) testClass testClassInstance =
       PropertyBuilder.property.BindReturn(gens, invoke >> yieldAndCheckReturnValue)
   let config =
     PropertyConfig.defaultConfig
-    |> withTests tests
-    |> withShrinks shrinks
+    |> withTests context.Tests
+    |> withShrinks context.Shrinks
   property
-  |> match recheck with
+  |> match context.Recheck with
      | Some recheckData -> Property.reportRecheckWith recheckData config
      | None             -> Property.reportWith config
 

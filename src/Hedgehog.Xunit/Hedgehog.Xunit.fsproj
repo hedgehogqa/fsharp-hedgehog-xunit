@@ -25,18 +25,28 @@ Hedgehog with convenience attributes for xUnit.
 
 Docs at https://github.com/hedgehogqa/fsharp-hedgehog-xunit
     </PackageDescription>
+    <LangVersion>default</LangVersion>
   </PropertyGroup>
 
   <ItemGroup>
     <PackageReference Include="Hedgehog.Experimental" Version="0.9.0" />
-    <PackageReference Include="xunit.core" Version="2.9.3" />
+    <PackageReference Include="xunit.v3.extensibility.core" Version="2.0.3" />
   </ItemGroup>
 
   <ItemGroup>
+    <Compile Include="Prelude.fs" />
+    <Compile Include="AutoGenConfig.fs" />
     <Compile Include="Exceptions.fs" />
-    <Compile Include="Attributes.fs" />
+    <Compile Include="IPropertyAttribute.fs" />
+    <Compile Include="RecheckAttribute.fs" />
+    <Compile Include="GenAttribute.fs" />
+    <Compile Include="PropertyContext.fs" />
     <Compile Include="InternalLogic.fs" />
-    <Compile Include="XunitOverrides.fs" />
+    <Compile Include="PropertyTestRunner.fs" />
+    <Compile Include="PropertyTestCaseRunner.fs" />
+    <Compile Include="PropertyTestCase.fs" />
+    <Compile Include="PropertyTestCaseDiscoverer.fs" />
+    <Compile Include="PropertyTestAttributes.fs" />
   </ItemGroup>
 
   <ItemGroup>

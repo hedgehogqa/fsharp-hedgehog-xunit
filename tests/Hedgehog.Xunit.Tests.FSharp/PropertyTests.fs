@@ -24,19 +24,27 @@ type IntConstantRange(max: int, min: int) =
   inherit GenAttribute<int>()
   override _.Generator = Range.constant max min |> Gen.int32
 
+module PropertyTest =
+  let runReport methodName (typ: Type) instance =
+    let method = typ.GetMethod(methodName)
+    let context = PropertyContext.fromMethod method
+    InternalLogic.report context method instance
+
 module ``Property module tests`` =
 
   type private Marker = class end
   let getMethod = typeof<Marker>.DeclaringType.GetMethod
+
   let assertShrunk methodName expected =
-    let report = InternalLogic.report (getMethod methodName) typeof<Marker>.DeclaringType null
+    let report = PropertyTest.runReport methodName typeof<Marker>.DeclaringType null
     match report.Status with
     | Status.Failed r ->
       Assert.Equal(expected, r.Journal |> Journal.eval |> Seq.head)
     | _ -> failwith "impossible"
-    
+
   [<Property(Skip = skipReason)>]
   let ``fails for false, skipped`` (_: int) = false
+
   [<Fact>]
   let ``fails for false`` () =
     assertShrunk (nameof ``fails for false, skipped``) "[0]"
@@ -59,7 +67,7 @@ module ``Property module tests`` =
       Ok ()
   [<Fact>]
   let ``Result with Error reports exception with Error value`` () =
-    let report = InternalLogic.report (nameof ``Result with Error reports exception with Error value, skipped`` |> getMethod) typeof<Marker>.DeclaringType null
+    let report = PropertyTest.runReport (nameof ``Result with Error reports exception with Error value, skipped``) typeof<Marker>.DeclaringType null
     match report.Status with
     | Status.Failed r ->
       let errorMessage = r.Journal |> Journal.eval |> Seq.skip 1 |> Seq.exactlyOne
@@ -88,11 +96,11 @@ module ``Property module tests`` =
   [<Fact>]
   let ``Can shrink both ints`` () =
     assertShrunk (nameof ``Can shrink both ints, skipped``) "[10; 20]"
-  
+
   [<Property>]
   let ``Can generate an int and string`` (i: int, s: string) =
     printfn "Test input: %i, %s" i s
-  
+
   [<Property(Tests = 1000<tests>, Skip = skipReason)>]
   let ``Can shrink an int and string, skipped`` (i: int, s: string) =
     if i >= 2 && s.Contains "b" then failwith "Some error."
@@ -104,10 +112,10 @@ module ``Property module tests`` =
   let ``runs with 13 once`` () = ()
   [<Fact>]
   let ``Tests 'runs with 13 once'`` () =
-    let config, tests, shrinks, _, _ = InternalLogic.parseAttributes (nameof ``runs with 13 once`` |> getMethod) typeof<Marker>.DeclaringType
-    Assert.Equal(None, shrinks)
-    Assert.Equal(Some 1<tests>, tests)
-    let generated = GenX.autoWith config |> Gen.sample 1 1 |> Seq.exactlyOne
+    let context = PropertyContext.fromMethod (nameof ``runs with 13 once`` |> getMethod)
+    Assert.Equal(None, context.Shrinks)
+    Assert.Equal(Some 1<tests>, context.Tests)
+    let generated = GenX.autoWith context.AutoGenConfig |> Gen.sample 1 1 |> Seq.exactlyOne
     Assert.Equal(13, generated)
 
   type CustomRecord = { Herp: int; Derp: string }
@@ -166,16 +174,16 @@ module ``Property module tests`` =
   [<Property>]
   let ``0 parameters passes`` () = ()
 
-type ``Property class tests``(output: Xunit.Abstractions.ITestOutputHelper) =
+type ``Property class tests``(output: Xunit.ITestOutputHelper) =
 
   [<Property>]
   let ``Can generate an int`` (i: int) =
     sprintf "Test input: %i" i |> output.WriteLine
-  
+
   [<Property>]
   let ``Can generate two ints`` (i1: int, i2: int) =
     sprintf "Test input: %i, %i" i1 i2 |> output.WriteLine
-  
+
   [<Property>]
   let ``Can generate an int and string`` (i: int, s: string) =
     sprintf "Test input: %i, %s" i s |> output.WriteLine
@@ -212,16 +220,16 @@ module ``Property module with AutoGenConfig tests`` =
     let ``Uses custom Int gen with named arg`` i = i = 13
 
   module FailingTests =
-    type private Marker = class end
+      type private Marker = class end
 
-    type NonstaticProperty = member _.__ = GenX.defaults
-    [<Property(typeof<NonstaticProperty>, Skip = skipReason)>]
-    let ``Instance property fails, skipped`` () = ()
-    [<Fact>]
-    let ``Instance property fails`` () =
-      let testMethod = typeof<Marker>.DeclaringType.GetMethod(nameof ``Instance property fails, skipped``)
-      let e = Assert.Throws<Exception>(fun () -> InternalLogic.parseAttributes testMethod typeof<Marker>.DeclaringType |> ignore)
-      Assert.Equal("Hedgehog.Xunit.Tests.FSharp.Property module with AutoGenConfig tests+FailingTests+NonstaticProperty must have exactly one public static property that returns an AutoGenConfig.
+      type NonstaticProperty = member _.__ = GenX.defaults
+      [<Property(typeof<NonstaticProperty>, Skip = skipReason)>]
+      let ``Instance property fails, skipped`` () = ()
+      [<Fact>]
+      let ``Instance property fails`` () =
+        let testMethod = typeof<Marker>.DeclaringType.GetMethod(nameof ``Instance property fails, skipped``)
+        let e = Assert.Throws<Exception>(fun () -> PropertyContext.fromMethod testMethod |> ignore)
+        Assert.Equal("Hedgehog.Xunit.Tests.FSharp.Property module with AutoGenConfig tests+FailingTests+NonstaticProperty must have exactly one public static property that returns an AutoGenConfig.
 
 An example type definition:
 
@@ -230,14 +238,14 @@ type NonstaticProperty =
     GenX.defaults |> AutoGenConfig.addGenerator (Gen.constant 13)
 ", e.Message)
 
-    type NonAutoGenConfig = static member __ = ()
-    [<Property(typeof<NonAutoGenConfig>, Skip = skipReason)>]
-    let ``Non AutoGenConfig static property fails, skipped`` () = ()
-    [<Fact>]
-    let ``Non AutoGenConfig static property fails`` () =
-      let testMethod = typeof<Marker>.DeclaringType.GetMethod(nameof ``Non AutoGenConfig static property fails, skipped``)
-      let e = Assert.Throws<Exception>(fun () -> InternalLogic.parseAttributes testMethod typeof<Marker>.DeclaringType |> ignore)
-      Assert.Equal("Hedgehog.Xunit.Tests.FSharp.Property module with AutoGenConfig tests+FailingTests+NonAutoGenConfig must have exactly one public static property that returns an AutoGenConfig.
+      type NonAutoGenConfig = static member __ = ()
+      [<Property(typeof<NonAutoGenConfig>, Skip = skipReason)>]
+      let ``Non AutoGenConfig static property fails, skipped`` () = ()
+      [<Fact>]
+      let ``Non AutoGenConfig static property fails`` () =
+        let testMethod = typeof<Marker>.DeclaringType.GetMethod(nameof ``Non AutoGenConfig static property fails, skipped``)
+        let e = Assert.Throws<Exception>(fun () -> PropertyContext.fromMethod testMethod |> ignore)
+        Assert.Equal("Hedgehog.Xunit.Tests.FSharp.Property module with AutoGenConfig tests+FailingTests+NonAutoGenConfig must have exactly one public static property that returns an AutoGenConfig.
 
 An example type definition:
 
@@ -245,6 +253,7 @@ type NonAutoGenConfig =
   static member __ =
     GenX.defaults |> AutoGenConfig.addGenerator (Gen.constant 13)
 ", e.Message)
+
 
 type Int2718 = static member __ = AutoGenConfig.defaults |> AutoGenConfig.addGenerator (Gen.constant 2718)
 
@@ -265,20 +274,20 @@ module ``Module with <Properties> tests`` =
   [<Fact>]
   let ``Module <Properties> tests (count) works`` () =
     let testMethod = getMethod (nameof ``Module <Properties> works``)
-    let _, tests, _, _, _ = InternalLogic.parseAttributes testMethod typeof<Marker>.DeclaringType
-    Assert.Equal(Some 200<tests>, tests)
+    let context = PropertyContext.fromMethod testMethod
+    Assert.Equal(Some 200<tests>, context.Tests)
 
   [<Property(300<tests>)>]
   let ``Module <Properties> tests (count) is overriden by Method <Property>, skipped`` (_: int) = ()
   [<Fact>]
   let ``Module <Properties> tests (count) is overriden by Method <Property>`` () =
     let testMethod = getMethod (nameof ``Module <Properties> tests (count) is overriden by Method <Property>, skipped``)
-    let _, tests, _, _, _ = InternalLogic.parseAttributes testMethod typeof<Marker>.DeclaringType
-    Assert.Equal(Some 300<tests>, tests)
+    let context = PropertyContext.fromMethod testMethod
+    Assert.Equal(Some 300<tests>, context.Tests)
 
 
 [<Properties(typeof<Int13>)>]
-type ``Class with <Properties> tests``(output: Xunit.Abstractions.ITestOutputHelper) =
+type ``Class with <Properties> tests``(output: Xunit.ITestOutputHelper) =
 
   [<Property>]
   let ``Class <Properties> works`` (i: int) =
@@ -312,9 +321,9 @@ module ``Properties named arg tests`` =
   let ``runs once with 13`` () = ()
   [<Fact>]
   let ``Tests 'runs once with 13'`` () =
-    let config, tests, _, _, _ = InternalLogic.parseAttributes (nameof ``runs once with 13`` |> getMethod) typeof<Marker>.DeclaringType
-    Assert.Equal(Some 1<tests>, tests)
-    let generated = GenX.autoWith config |> Gen.sample 1 1 |> Seq.exactlyOne
+    let context = PropertyContext.fromMethod (nameof ``runs once with 13`` |> getMethod)
+    Assert.Equal(Some 1<tests>, context.Tests)
+    let generated = GenX.autoWith context.AutoGenConfig |> Gen.sample 1 1 |> Seq.exactlyOne
     Assert.Equal(13, generated)
 
 
@@ -326,8 +335,8 @@ module ``Properties (tests count) tests`` =
   let ``runs once`` () = ()
   [<Fact>]
   let ``Tests 'runs once'`` () =
-    let _, tests, _, _, _ = InternalLogic.parseAttributes (nameof ``runs once`` |> getMethod) typeof<Marker>.DeclaringType
-    Assert.Equal(Some 1<tests>, tests)
+    let context = PropertyContext.fromMethod (nameof ``runs once`` |> getMethod)
+    Assert.Equal(Some 1<tests>, context.Tests)
 
 
 module ``Asynchronous tests`` =
@@ -335,7 +344,7 @@ module ``Asynchronous tests`` =
   type private Marker = class end
   let getMethod = typeof<Marker>.DeclaringType.GetMethod
   let assertShrunk methodName expected =
-    let report = InternalLogic.report (getMethod methodName) typeof<Marker>.DeclaringType null
+    let report = PropertyTest.runReport methodName typeof<Marker>.DeclaringType null
     match report.Status with
     | Status.Failed r ->
       Assert.Equal(expected, r.Journal |> Journal.eval |> Seq.head)
@@ -365,7 +374,7 @@ module ``Asynchronous tests`` =
   [<Fact>]
   let ``TaskBuilder (returning Task<unit>) with exception shrinks`` () =
     assertShrunk (nameof ``TaskBuilder (returning Task<unit>) with exception shrinks, skipped``) "[11]"
-    
+
   [<Property(Skip = skipReason)>]
   let ``Async with exception shrinks, skipped`` (i: int) =
     async {
@@ -432,7 +441,7 @@ module ``IDisposable test module`` =
     if i > 10 then raise <| Exception()
   [<Fact>]
   let ``IDisposable arg get disposed even if exception thrown`` () =
-    let report = InternalLogic.report (getMethod (nameof ``IDisposable arg get disposed even if exception thrown, skipped``)) typeof<DisposableImplementation>.DeclaringType null
+    let report = PropertyTest.runReport (nameof ``IDisposable arg get disposed even if exception thrown, skipped``) typeof<DisposableImplementation>.DeclaringType null
     match report.Status with
     | Status.Failed _ ->
       Assert.NotEqual(0, runs)
@@ -463,7 +472,7 @@ module TupleTests =
       Assert.Equal(1, a)
       Assert.Equal(2, b)
     }
-  
+
   type CustomTupleGen = static member __ = GenX.defaults |> AutoGenConfig.addGenerator (Gen.constant (1, 2))
   [<Property(typeof<CustomTupleGen>)>]
   let ``Hedgehog.Xunit requires another param to pass`` (((a,b) : int*int), _: bool) =
@@ -479,15 +488,15 @@ module ShrinkTests =
     i < 2500
   [<Fact>]
   let ``0 shrinks`` () =
-    let _, _, shrinks, _, _ = InternalLogic.parseAttributes (nameof ``0 shrinks, skipped`` |> getMethod) typeof<Marker>.DeclaringType
-    Assert.Equal(Some 0<shrinks>, shrinks)
+    let context = PropertyContext.fromMethod (nameof ``0 shrinks, skipped`` |> getMethod)
+    Assert.Equal(Some 0<shrinks>, context.Shrinks)
 
   [<Property(Shrinks = 1<shrinks>, Skip = skipReason)>]
   let ``1 shrinks, run, skipped`` i =
     i < 2500
   [<Fact>]
   let ``1 shrinks, run`` () =
-    let report = InternalLogic.report (nameof ``1 shrinks, run, skipped`` |> getMethod) typeof<Marker>.DeclaringType null
+    let report = PropertyTest.runReport (nameof ``1 shrinks, run, skipped``) typeof<Marker>.DeclaringType null
     match report.Status with
     | Failed data ->
       Assert.Equal(1<shrinks>, data.Shrinks)
@@ -498,7 +507,7 @@ module ShrinkTests =
     failwith "oops"
   [<Fact>]
   let ``0 shrinks, run`` () =
-    let report = InternalLogic.report (nameof ``0 shrinks, run, skipped`` |> getMethod) typeof<Marker>.DeclaringType null
+    let report = PropertyTest.runReport (nameof ``0 shrinks, run, skipped``) typeof<Marker>.DeclaringType null
     match report.Status with
     | Failed data ->
       Assert.Equal(0<shrinks>, data.Shrinks)
@@ -506,7 +515,7 @@ module ShrinkTests =
 
 type Forever = static member __ = GenX.defaults |> AutoGenConfig.addGenerator (Gen.constant "...")
 [<Properties(typeof<Forever>, 100<tests>, 0<shrinks>)>]
-module ``Module with <Properties> tests, 0 shrinks`` =
+module ``Module with <Properties> tests and 0 shrinks`` =
   type private Marker = class end
   let getMethod = typeof<Marker>.DeclaringType.GetMethod
 
@@ -515,22 +524,22 @@ module ``Module with <Properties> tests, 0 shrinks`` =
     i < 2500
   [<Fact>]
   let ``0 shrinks`` () =
-    let _, _, shrinks, _, _ = InternalLogic.parseAttributes (nameof ``0 shrinks, skipped`` |> getMethod) typeof<Marker>.DeclaringType
-    Assert.Equal(Some 0<shrinks>, shrinks)
+    let context = PropertyContext.fromMethod (nameof ``0 shrinks, skipped`` |> getMethod)
+    Assert.Equal(Some 0<shrinks>, context.Shrinks)
 
   [<Property(Shrinks = 1<shrinks>, Skip = skipReason)>]
   let ``1 shrinks, run, skipped`` i =
     i < 2500
   [<Fact>]
   let ``1 shrinks, run`` () =
-    let report = InternalLogic.report (nameof ``1 shrinks, run, skipped`` |> getMethod) typeof<Marker>.DeclaringType null
+    let report = PropertyTest.runReport (nameof ``1 shrinks, run, skipped``) typeof<Marker>.DeclaringType null
     match report.Status with
     | Failed data ->
       Assert.Equal(1<shrinks>, data.Shrinks)
     | _ -> failwith "impossible"
 
 [<Properties(Shrinks = 0<shrinks>)>]
-module ``Module with <Properties> tests, 0 shrinks manual`` =
+module ``Module with <Properties> tests 0 shrinks manual`` =
   type private Marker = class end
   let getMethod = typeof<Marker>.DeclaringType.GetMethod
 
@@ -539,22 +548,22 @@ module ``Module with <Properties> tests, 0 shrinks manual`` =
     i < 2500
   [<Fact>]
   let ``0 shrinks`` () =
-    let _, _, shrinks, _, _ = InternalLogic.parseAttributes (nameof ``0 shrinks, skipped`` |> getMethod) typeof<Marker>.DeclaringType
-    Assert.Equal(Some 0<shrinks>, shrinks)
+    let context = PropertyContext.fromMethod (nameof ``0 shrinks, skipped`` |> getMethod)
+    Assert.Equal(Some 0<shrinks>, context.Shrinks)
 
   [<Property(Shrinks = 1<shrinks>, Skip = skipReason)>]
   let ``1 shrinks, run, skipped`` i =
     i < 2500
   [<Fact>]
   let ``1 shrinks, run`` () =
-    let report = InternalLogic.report (nameof ``1 shrinks, run, skipped`` |> getMethod) typeof<Marker>.DeclaringType null
+    let report = PropertyTest.runReport (nameof ``1 shrinks, run, skipped``) typeof<Marker>.DeclaringType null
     match report.Status with
     | Failed data ->
       Assert.Equal(1<shrinks>, data.Shrinks)
     | _ -> failwith "impossible"
 
 [<Properties(100<tests>, 0<shrinks>)>]
-module ``Module with <Properties> tests, whatever tests and 0 shrinks`` =
+module ``Module with <Properties> tests with whatever tests and 0 shrinks`` =
   type private Marker = class end
   let getMethod = typeof<Marker>.DeclaringType.GetMethod
 
@@ -563,15 +572,15 @@ module ``Module with <Properties> tests, whatever tests and 0 shrinks`` =
     i < 2500
   [<Fact>]
   let ``0 shrinks`` () =
-    let _, _, shrinks, _, _ = InternalLogic.parseAttributes (nameof ``0 shrinks, skipped`` |> getMethod) typeof<Marker>.DeclaringType
-    Assert.Equal(Some 0<shrinks>, shrinks)
+    let context = PropertyContext.fromMethod (nameof ``0 shrinks, skipped`` |> getMethod)
+    Assert.Equal(Some 0<shrinks>, context.Shrinks)
 
   [<Property(Shrinks = 1<shrinks>, Skip = skipReason)>]
   let ``1 shrinks, run, skipped`` i =
     i < 2500
   [<Fact>]
   let ``1 shrinks, run`` () =
-    let report = InternalLogic.report (nameof ``1 shrinks, run, skipped`` |> getMethod) typeof<Marker>.DeclaringType null
+    let report = PropertyTest.runReport (nameof ``1 shrinks, run, skipped``) typeof<Marker>.DeclaringType null
     match report.Status with
     | Failed data ->
       Assert.Equal(1<shrinks>, data.Shrinks)
@@ -587,8 +596,8 @@ module RecheckTests =
   let ``recheck, skipped`` () = ()
   [<Fact>]
   let ``recheck`` () =
-    let _, _, _, recheck, _ = InternalLogic.parseAttributes (nameof ``recheck, skipped`` |> getMethod) typeof<Marker>.DeclaringType
-    match recheck with
+    let context = PropertyContext.fromMethod (nameof ``recheck, skipped`` |> getMethod)
+    match context.Recheck with
     | None -> failwith "impossible"
     | Some actualRecheckData ->
       Assert.Equal(expectedRecheckData, actualRecheckData)
@@ -608,10 +617,10 @@ module RecheckTests =
   [<Fact>]
   let ``Recheck's Size overrides Property's Size`` () =
     let lastGennedInt test =
-      let report = InternalLogic.report (test |> getMethod) typeof<Marker>.DeclaringType null
+      let report = PropertyTest.runReport test typeof<Marker>.DeclaringType null
       let exn = Assert.Throws<Exception>(fun () -> InternalLogic.tryRaise report)
       System.Text.RegularExpressions.Regex.Match(exn.ToString(), "\[-?(\d+)\]").Groups.Item(1).Value |> Int32.Parse
-    
+
     let gennedWithSize99 = nameof ``Recheck's Size overrides Property's Size, skipped, 99`` |> lastGennedInt
     gennedWithSize99 > 999_999_999 |> Assert.True
 
@@ -627,21 +636,19 @@ module SizeTests =
   let ``property size, actual`` () = ()
   [<Fact>]
   let ``property size`` () =
-    let _, _, _, _, size = InternalLogic.parseAttributes (nameof ``property size, actual`` |> getMethod) typeof<Marker>.DeclaringType
-    match size with
+    let context = PropertyContext.fromMethod (nameof ``property size, actual`` |> getMethod)
+    match context.Size with
     | None -> failwith "impossible"
-    | Some size ->
-      Assert.Equal(2, size)
+    | Some size -> Assert.Equal(2, size)
 
   [<Property>]
   let ``properites size, actual`` () = ()
   [<Fact>]
   let ``properites size`` () =
-    let _, _, _, _, size = InternalLogic.parseAttributes (nameof ``properites size, actual`` |> getMethod) typeof<Marker>.DeclaringType
-    match size with
+    let context = PropertyContext.fromMethod (nameof ``properites size, actual`` |> getMethod)
+    match context.Size with
     | None -> failwith "impossible"
-    | Some size ->
-      Assert.Equal(1, size)
+    | Some size -> Assert.Equal(1, size)
 
 module ``tryRaise tests`` =
   type private Marker = class end
@@ -651,7 +658,7 @@ module ``tryRaise tests`` =
   let ``always fails, skipped`` () = false
   [<Fact>]
   let ``always fails`` () =
-    let report = InternalLogic.report (nameof ``always fails, skipped`` |> getMethod) typeof<Marker>.DeclaringType null
+    let report = PropertyTest.runReport (nameof ``always fails, skipped``) typeof<Marker>.DeclaringType null
     let actual = Assert.Throws<Exception>(fun () -> InternalLogic.tryRaise report)
     let expectedMessage = """*** Failed! Falsifiable (after 1 test):
 []"""
@@ -672,7 +679,7 @@ module ``returning a property runs it`` =
   }
   [<Fact>]
   let ``returning a passing property with internal gen passes`` () =
-    let report = InternalLogic.report (nameof ``returning a passing property with internal gen passes, skipped`` |> getMethod) typeof<Marker>.DeclaringType null
+    let report = PropertyTest.runReport (nameof ``returning a passing property with internal gen passes, skipped``) typeof<Marker>.DeclaringType null
     Assert.Equal(100<tests>, report.Tests)
 
   [<Property(Skip = skipReason)>]
@@ -682,7 +689,7 @@ module ``returning a property runs it`` =
   }
   [<Fact>]
   let ``returning a failing property with internal gen fails and shrinks`` () =
-    let report = InternalLogic.report (nameof ``returning a failing property with internal gen fails and shrinks, skipped`` |> getMethod) typeof<Marker>.DeclaringType null
+    let report = PropertyTest.runReport (nameof ``returning a failing property with internal gen fails and shrinks, skipped``) typeof<Marker>.DeclaringType null
     let actual = Assert.Throws<Exception>(fun () -> InternalLogic.tryRaise report)
     actual.Message.Contains("51") |> Assert.True
 
@@ -692,7 +699,7 @@ module ``returning a property runs it`` =
   }
   [<Fact>]
   let ``returning a passing property with external gen passes`` () =
-    let report = InternalLogic.report (nameof ``returning a passing property with external gen passes, skipped`` |> getMethod) typeof<Marker>.DeclaringType null
+    let report = PropertyTest.runReport (nameof ``returning a passing property with external gen passes, skipped``) typeof<Marker>.DeclaringType null
     Assert.Equal(100<tests>, report.Tests)
 
   [<Property(Skip = skipReason)>]
@@ -702,7 +709,7 @@ module ``returning a property runs it`` =
   }
   [<Fact>]
   let ``returning a failing property with external gen fails and shrinks`` () =
-    let report = InternalLogic.report (nameof ``returning a failing property with external gen fails and shrinks, skipped`` |> getMethod) typeof<Marker>.DeclaringType null
+    let report = PropertyTest.runReport (nameof ``returning a failing property with external gen fails and shrinks, skipped``) typeof<Marker>.DeclaringType null
     let actual = Assert.Throws<Exception>(fun () -> InternalLogic.tryRaise report)
     actual.Message.Contains("51") |> Assert.True
 
@@ -713,7 +720,7 @@ module ``returning a property runs it`` =
   }
   [<Fact>]
   let ``returning a passing property<bool> with internal gen passes`` () =
-    let report = InternalLogic.report (nameof ``returning a passing property<bool> with internal gen passes, skipped`` |> getMethod) typeof<Marker>.DeclaringType null
+    let report = PropertyTest.runReport (nameof ``returning a passing property<bool> with internal gen passes, skipped``) typeof<Marker>.DeclaringType null
     Assert.Equal(100<tests>, report.Tests)
 
   [<Property(Skip = skipReason)>]
@@ -723,7 +730,7 @@ module ``returning a property runs it`` =
   }
   [<Fact>]
   let ``returning a failing property<bool> with internal gen fails and shrinks`` () =
-    let report = InternalLogic.report (nameof ``returning a failing property<bool> with internal gen fails and shrinks, skipped`` |> getMethod) typeof<Marker>.DeclaringType null
+    let report = PropertyTest.runReport (nameof ``returning a failing property<bool> with internal gen fails and shrinks, skipped``) typeof<Marker>.DeclaringType null
     let actual = Assert.Throws<Exception>(fun () -> InternalLogic.tryRaise report)
     actual.Message.Contains("51") |> Assert.True
 
@@ -733,7 +740,7 @@ module ``returning a property runs it`` =
   }
   [<Fact>]
   let ``returning a passing property<bool> with external gen passes`` () =
-    let report = InternalLogic.report (nameof ``returning a passing property<bool> with external gen passes, skipped`` |> getMethod) typeof<Marker>.DeclaringType null
+    let report = PropertyTest.runReport (nameof ``returning a passing property<bool> with external gen passes, skipped``) typeof<Marker>.DeclaringType null
     Assert.Equal(100<tests>, report.Tests)
 
   [<Property(Skip = skipReason)>]
@@ -743,7 +750,7 @@ module ``returning a property runs it`` =
   }
   [<Fact>]
   let ``returning a failing property<bool> with external gen fails and shrinks`` () =
-    let report = InternalLogic.report (nameof ``returning a failing property<bool> with external gen fails and shrinks, skipped`` |> getMethod) typeof<Marker>.DeclaringType null
+    let report = PropertyTest.runReport (nameof ``returning a failing property<bool> with external gen fails and shrinks, skipped``) typeof<Marker>.DeclaringType null
     let actual = Assert.Throws<Exception>(fun () -> InternalLogic.tryRaise report)
     actual.Message.Contains("51") |> Assert.True
 
@@ -752,7 +759,7 @@ module ``GenAttribute Tests`` =
   [<Property>]
   let ``can set parameter as 5`` ([<Int5>] i) =
     Assert.StrictEqual(5, i)
-    
+
   [<Property(typeof<Int13>)>]
   let ``overrides Property's autoGenConfig`` ([<Int5>] i) =
     Assert.StrictEqual(5, i)
