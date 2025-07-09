@@ -58,3 +58,6 @@ paket-files
 *.ncrunchproject
 *_NCrunch_*
 *NCrunch_*
+
+# Intellij IDEA and Rider
+.idea/
