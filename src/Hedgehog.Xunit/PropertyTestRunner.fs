@@ -1,6 +1,5 @@
 namespace Hedgehog.Xunit
 
-open System.Reflection
 open Hedgehog
 open Xunit.v3
 

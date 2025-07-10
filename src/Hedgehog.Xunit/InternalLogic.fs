@@ -1,15 +1,12 @@
 module internal InternalLogic
 
 open Hedgehog
-
-let (++) (x: 'a option) (y: 'a option) =
-  match x with
-  | Some _ -> x
-  | None -> y
-
 open System.Reflection
 open System
 open Hedgehog.Xunit
+open System.Threading.Tasks
+open System.Threading
+open System.Linq
 
 type private Marker = class end // helps with using System.Reflection
 let private genxAutoBoxWith<'T> x = x |> GenX.autoWith<'T> |> Gen.map box
@@ -20,10 +17,6 @@ let resultIsOk r =
   match r with
   | Ok _ -> true
   | Error e -> failwithf "Result is in the Error case with the following value:%s%A" Environment.NewLine e
-
-open System.Threading.Tasks
-open System.Threading
-open System.Linq
 
 // awaits, or asserts that the value is true, or is in the `Ok` state, etc.
 let rec yieldAndCheckReturnValue (x: obj) =

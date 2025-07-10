@@ -2,8 +2,6 @@
 module internal Hedgehog.Xunit.Prelude
 
 open System
-open System.Runtime.ExceptionServices
-open System.Threading.Tasks
 
 module Option =
   let requireSome msg =
@@ -38,27 +36,3 @@ module internal Type =
         |> Seq.tryFind (fun attr -> attr :? 'T)
         |> Option.map (fun attr -> attr :?> 'T))
     |> Seq.toList
-
-module internal Result =
-  let ofThrowableAsync (f: unit -> Task<'T>) : Task<Result<'T, ExceptionDispatchInfo>> =
-    task {
-      try
-        let! r = f ()
-        return Ok r
-      with ex ->
-        return Error (ExceptionDispatchInfo.Capture ex)
-    }
-
-module internal AsyncDisposable =
-
-  let disposeAfter (f: #IAsyncDisposable -> Task<'T>) (resource: #IAsyncDisposable) : Task<'T> =
-    task {
-      let! result = Result.ofThrowableAsync (fun () -> f resource)
-      do! resource.DisposeAsync()
-
-      match result with
-      | Ok r -> return r
-      | Error edi ->
-          edi.Throw()
-          return Unchecked.defaultof<_> // unreachable, but required by the compiler
-    }
