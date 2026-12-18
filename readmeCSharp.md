@@ -2,6 +2,10 @@
 
 [![][nuget-shield]][nuget] [![][workflow-shield]][workflow] [![Coverage Status](https://coveralls.io/repos/github/dharmaturtle/fsharp-hedgehog-xunit/badge.svg?branch=main)](https://coveralls.io/github/dharmaturtle/fsharp-hedgehog-xunit?branch=main)
 
+> [!WARNING]
+> This repository is archived and obsolete. The functionality is merged with [fsharp-hedgehog](https://github.com/hedgehogqa/fsharp-hedgehog) and published as [Hedgehog.Xunit.v3](https://www.nuget.org/packages/Hedgehog.Xunit.v3), which supports xUnit v3.
+> Use [fsharp-hedgehog](https://github.com/hedgehogqa/fsharp-hedgehog) for contribution.
+
 [Hedgehog][hedgehog] with convenience attributes for [xUnit.net][xunit].
 
 <img src="https://github.com/hedgehogqa/fsharp-hedgehog/raw/master/img/hedgehog-logo.png" width="307" align="right"/>
